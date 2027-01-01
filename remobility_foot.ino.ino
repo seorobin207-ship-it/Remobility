@@ -9,15 +9,18 @@
 #define SDA_PIN 6
 #define SCL_PIN 7
 
-// ESP32-S3 Access Point
+// ESP32-S3 access 
+
 const char* ssid = "Remobility";
 const char* password = "12345678";
 
-// ESP32-S3 UDP receiver
+// ESP32-S3 udp receiver
+
 IPAddress s3IP(192, 168, 4, 1);
 const uint16_t s3Port = 4210;
 
-// FOOT sensor
+// foot sensor
+
 const char* DEVICE_NAME = "FOOT";
 Adafruit_BNO08x bno(-1);
 sh2_SensorValue_t sensor;
