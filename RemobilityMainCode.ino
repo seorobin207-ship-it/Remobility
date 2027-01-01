@@ -3,12 +3,6 @@
 #include <WebServer.h>
 #include <WiFiUdp.h>
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
-#include <freertos/queue.h>
-
-const char* BACKEND_URL = "http://192.168.4.2:8003/api/sensors/data";
 
 const int NUM_MOTORS = 6;
 const int NUM_PHASES = 7;
@@ -101,90 +95,7 @@ float angleC = 0;
 float minA = 999, maxA = -999;
 float minB = 999, maxB = -999;
 
-// ============================================================
-// BACKEND QUEUE
-// ============================================================
-
-struct SensorPacket {
-  char sensor[8];
-  float w, x, y, z;
-  uint32_t timestamp_ms;
-  int cycle;
-  int phase;
-};
-
-QueueHandle_t sensorQueue = nullptr;
-
-volatile uint32_t queueDrops = 0;
-volatile uint32_t httpSuccess = 0;
-volatile uint32_t httpFailure = 0;
-
-// ============================================================
-// SEND DATA TO FASTAPI
-// ============================================================
-
-bool sendToBackend(const SensorPacket &p) {
-  HTTPClient http;
-
-  http.begin(BACKEND_URL);
-  http.addHeader("Content-Type", "application/json");
-  http.setTimeout(300);
-
-  JsonDocument doc;
-
-  doc["session_id"] = "remobility_001";
-  doc["sensor"] = p.sensor;
-  doc["timestamp_ms"] = p.timestamp_ms;
-
-  doc["qw"] = p.w;
-  doc["qx"] = p.x;
-  doc["qy"] = p.y;
-  doc["qz"] = p.z;
-
-  doc["cycle"] = p.cycle;
-  doc["phase"] = p.phase;
-
-  String payload;
-
-  serializeJson(doc, payload);
-
-  int response = http.POST(payload);
-
-  http.end();
-
-  return response >= 200 && response < 300;
-}
-
-void backendTask(void *parameter) {
-  SensorPacket p;
-
-  for (;;) {
-    if (xQueueReceive(sensorQueue, &p, portMAX_DELAY) == pdTRUE) {
-      bool ok = sendToBackend(p);
-
-      if (ok) httpSuccess++;
-      else httpFailure++;
-
-      static uint32_t sent = 0;
-
-      if (++sent % 50 == 0) {
-        Serial.printf(
-          "[FastAPI] last=%s %s, ok=%lu, fail=%lu, dropped=%lu, queued=%u\n",
-          p.sensor,
-          ok ? "OK" : "FAILED",
-          (unsigned long)httpSuccess,
-          (unsigned long)httpFailure,
-          (unsigned long)queueDrops,
-          (unsigned int)uxQueueMessagesWaiting(sensorQueue)
-        );
-      }
-    }
-  }
-}
-
-// ============================================================
-// QUATERNION
-// ============================================================
+// quaternion
 
 Quaternion normalizeQ(Quaternion q) {
   float n = sqrt(
@@ -256,9 +167,7 @@ void quaternionToEuler(
   yaw *= 180.0 / PI;
 }
 
-// ============================================================
-// SENSOR STATUS
-// ============================================================
+// sensor status
 
 bool shankOnline() {
   return shankValid && millis() - lastShank < 500;
@@ -268,9 +177,7 @@ bool footOnline() {
   return footValid && millis() - lastFoot < 500;
 }
 
-// ============================================================
-// MOTION CALCULATION
-// ============================================================
+// motion calibration
 
 void updateMotion() {
   if (!shankOnline() || !footOnline()) return;
@@ -297,9 +204,7 @@ void updateMotion() {
   }
 }
 
-// ============================================================
-// SENSOR CALIBRATION
-// ============================================================
+// sensor calibration
 
 void calibrateSensors() {
   if (!shankOnline() || !footOnline()) return;
@@ -322,9 +227,7 @@ void calibrateSensors() {
   calibrated = true;
 }
 
-// ============================================================
-// RECEIVE IMU
-// ============================================================
+// receive IMU
 
 void receiveIMU() {
   int packetSize = udp.parsePacket();
@@ -360,37 +263,6 @@ void receiveIMU() {
             shankValid = true;
             lastShank = millis();
           }
-
-          if (
-            sensorQueue != nullptr &&
-            (
-              strcmp(device, "FOOT") == 0 ||
-              strcmp(device, "SHANK") == 0
-            )
-          ) {
-            SensorPacket p = {};
-
-            strncpy(
-              p.sensor,
-              device,
-              sizeof(p.sensor) - 1
-            );
-
-            p.w = w;
-            p.x = x;
-            p.y = y;
-            p.z = z;
-
-            p.timestamp_ms = millis();
-            p.cycle = running ? currentCycle + 1 : 0;
-            p.phase = currentPhase;
-
-            if (
-              xQueueSend(sensorQueue, &p, 0) != pdTRUE
-            ) {
-              queueDrops++;
-            }
-          }
         }
       }
     }
@@ -399,9 +271,7 @@ void receiveIMU() {
   }
 }
 
-// ============================================================
-// MOTOR FUNCTIONS
-// ============================================================
+// motor functions
 
 long cmToSteps(float cm) {
   return round(
@@ -430,9 +300,7 @@ void stopAllMotors() {
   }
 }
 
-// ============================================================
-// PREPARE PHASE
-// ============================================================
+// phase preparation
 
 void preparePhase(int oldPhase, int newPhase) {
   int mainMotor = newPhase - 1;
@@ -492,9 +360,7 @@ void serviceSystem() {
   updateMotion();
 }
 
-// ============================================================
-// RUN PHASE
-// ============================================================
+// run phase
 
 void runPhase(int mainMotor) {
   while (
@@ -536,9 +402,7 @@ void runPhase(int mainMotor) {
   }
 }
 
-// ============================================================
-// RETURN TO P0
-// ============================================================
+// return to p0
 
 void prepareReturn(int returnFromPhase) {
   for (int m = 0; m < NUM_MOTORS; m++) {
@@ -619,9 +483,7 @@ void runReturn() {
   }
 }
 
-// ============================================================
-// SYSTEM STATUS
-// ============================================================
+// system status
 
 String getStatus() {
   String status = "SẴN SÀNG";
@@ -644,8 +506,6 @@ String getStatus() {
     phase = "KHÔNG XÁC ĐỊNH P0";
   }
 
-  // VẪN GIỮ NGUYÊN PHÉP TÍNH ROM
-  // CHỈ KHÔNG HIỂN THỊ TRÊN DASHBOARD
   float romA = maxA > minA ? maxA - minA : 0;
   float romB = maxB > minB ? maxB - minB : 0;
 
@@ -679,29 +539,14 @@ String getStatus() {
   output += "\"qz\":" + String(qMotion.z, 6) + ",";
 
   output += "\"emergencyStopped\":" +
-    String(emergencyStopped ? "true" : "false") + ",";
-
-  output += "\"httpOk\":" +
-    String((unsigned long)httpSuccess) + ",";
-
-  output += "\"httpFail\":" +
-    String((unsigned long)httpFailure) + ",";
-
-  output += "\"queueDrops\":" +
-    String((unsigned long)queueDrops);
+    String(emergencyStopped ? "true" : "false");
 
   output += "}";
 
   return output;
 }
 
-// ============================================================
-// HTML DASHBOARD
-// CHỈ CHỈNH GIAO DIỆN:
-// - ẨN GÓC B
-// - XÓA THẺ ROM A/B
-// - GIỮ NGUYÊN MÔ HÌNH 3D VÀ QUỸ ĐẠO
-// ============================================================
+// HTML 
 
 const char index_html[] PROGMEM = R"rawliteral(
 <!DOCTYPE html>
@@ -720,14 +565,12 @@ const char index_html[] PROGMEM = R"rawliteral(
   --cyan:#1bb5d8;
   --black:#080d11;
 }
-
 body{
   margin:0;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
   background:#e8ebed;
   color:#17242b;
 }
-
 header{
   height:96px;
   padding:0 5%;
@@ -737,25 +580,21 @@ header{
   background:#f7f8f8;
   border-bottom:1px solid #ccd3d7;
 }
-
 .brand h1{
   margin:0;
   color:var(--navy);
   font-size:30px;
 }
-
 .brand p{
   margin:4px 0 0;
   color:#74818a;
   font-size:13px;
 }
-
 .online{
   font-size:12px;
   font-weight:700;
   letter-spacing:.8px;
 }
-
 .dot{
   display:inline-block;
   width:9px;
@@ -765,12 +604,10 @@ header{
   background:var(--cyan);
   box-shadow:0 0 10px var(--cyan);
 }
-
 main{
   width:min(1280px,94%);
   margin:28px auto;
 }
-
 .motion{
   display:grid;
   grid-template-columns:2fr 1fr;
@@ -779,7 +616,6 @@ main{
   background:var(--black);
   box-shadow:0 14px 35px rgba(0,0,0,.14);
 }
-
 .viewport{
   position:relative;
   height:500px;
@@ -790,7 +626,6 @@ main{
     #080d11 62%
   );
 }
-
 .viewport-title{
   position:absolute;
   z-index:2;
@@ -801,7 +636,6 @@ main{
   letter-spacing:1.7px;
   font-weight:700;
 }
-
 .viewport-info{
   position:absolute;
   z-index:2;
@@ -811,7 +645,6 @@ main{
   font-size:10px;
   line-height:1.7;
 }
-
 #footCanvas{
   position:absolute;
   inset:0;
@@ -860,7 +693,6 @@ main{
 .good{color:#39d6a3}
 .bad{color:#ff7777}
 
-/* CHỈ CÒN MỘT THẺ QUỸ ĐẠO */
 .cards{
   display:grid;
   grid-template-columns:1fr;
@@ -1005,7 +837,6 @@ button:disabled{
   <div class="telemetry">
     <h2>DỮ LIỆU CHUYỂN ĐỘNG</h2>
 
-    <!-- GIỮ GÓC A -->
     <div class="metric">
       <div class="metric-name">GÓC A</div>
       <div class="metric-value">
@@ -1013,15 +844,12 @@ button:disabled{
       </div>
     </div>
 
-    <!-- GIỮ GÓC XOAY C -->
     <div class="metric">
       <div class="metric-name">GÓC XOAY</div>
       <div class="metric-value">
         <span id="angleC">0.0</span>°
       </div>
     </div>
-
-    <!-- GÓC B ĐÃ ĐƯỢC ẨN KHỎI GIAO DIỆN -->
 
     <div class="sensor">
       <span>CẢM BIẾN CẲNG CHÂN</span>
@@ -1036,7 +864,6 @@ button:disabled{
 
 </section>
 
-<!-- CHỈ GIỮ THẺ QUỸ ĐẠO -->
 <section class="cards">
   <div class="card">
     <div class="card-title">QUỸ ĐẠO CHUYỂN ĐỘNG</div>
@@ -1094,9 +921,7 @@ button:disabled{
 
 <script>
 
-// ============================================================
-// 3D MODEL — GIỮ NGUYÊN
-// ============================================================
+// 3D MODEL
 
 let trajectory = [];
 let motionA = 0, motionB = 0, motionC = 0;
@@ -1232,7 +1057,6 @@ function drawFoot() {
 
   footCtx.clearRect(0, 0, w, h);
 
-  // GIỮ NGUYÊN CẢ 3 GÓC CHO MÔ HÌNH 3D
   const ax = -motionB * Math.PI / 180;
   const ay = motionC * Math.PI / 180;
   const az = motionA * Math.PI / 180;
@@ -1321,9 +1145,7 @@ function drawFoot() {
   footCtx.fillText("CỔ CHÂN", cx + 11, cy + 4);
 }
 
-// ============================================================
-// TRAJECTORY — GIỮ NGUYÊN
-// ============================================================
+// trajectory
 
 function drawTrajectory() {
   const canvas = document.getElementById("trajectory");
@@ -1374,9 +1196,9 @@ function drawTrajectory() {
   ctx.stroke();
 }
 
-// ============================================================
-// BUTTON CONTROLS — GIỮ NGUYÊN
-// ============================================================
+
+// button controls
+
 
 function startSystem() {
   trajectory = [];
@@ -1427,10 +1249,7 @@ function sensorState(id, online) {
     : "bad";
 }
 
-// ============================================================
-// DASHBOARD UPDATE
-// CHỈ BỎ CẬP NHẬT PHẦN TỬ HTML CỦA GÓC B VÀ ROM
-// ============================================================
+// dashboard update
 
 async function update() {
   try {
@@ -1452,14 +1271,11 @@ async function update() {
     sensorState("shankStatus", data.shank);
     sensorState("footStatus", data.foot);
 
-    // CHỈ HIỂN THỊ GÓC A VÀ GÓC XOAY C
     document.getElementById("angleA").textContent =
       Number(data.a).toFixed(1);
 
     document.getElementById("angleC").textContent =
       Number(data.c).toFixed(1);
-
-    // KHÔNG CẬP NHẬT angleB, romA, romB TRÊN HTML
 
     document.getElementById("startButton").disabled =
       Boolean(data.emergencyStopped);
@@ -1467,14 +1283,12 @@ async function update() {
     document.getElementById("resetButton").style.display =
       data.emergencyStopped ? "inline-block" : "none";
 
-    // GIỮ NGUYÊN 3 GÓC CHO THUẬT TOÁN HIỂN THỊ 3D
     motionA = Number(data.a);
     motionB = Number(data.b);
     motionC = Number(data.c);
 
     drawFoot();
 
-    // GIỮ NGUYÊN BIỂU ĐỒ QUỸ ĐẠO A/B
     if (
       data.calibrated &&
       data.shank &&
@@ -1510,9 +1324,9 @@ setInterval(update, 100);
 </html>
 )rawliteral";
 
-// ============================================================
-// SETUP
-// ============================================================
+
+// setup
+
 
 void setup() {
   Serial.begin(115200);
@@ -1528,38 +1342,6 @@ void setup() {
   WiFi.softAP(ssid, password);
 
   udp.begin(UDP_PORT);
-
-  sensorQueue = xQueueCreate(
-    100,
-    sizeof(SensorPacket)
-  );
-
-  if (sensorQueue == nullptr) {
-    Serial.println(
-      "[FastAPI] ERROR: cannot allocate queue"
-    );
-  }
-  else {
-    BaseType_t taskCreated =
-      xTaskCreatePinnedToCore(
-        backendTask,
-        "FastAPI",
-        8192,
-        nullptr,
-        1,
-        nullptr,
-        0
-      );
-
-    if (taskCreated != pdPASS) {
-      Serial.println(
-        "[FastAPI] ERROR: cannot create task"
-      );
-
-      vQueueDelete(sensorQueue);
-      sensorQueue = nullptr;
-    }
-  }
 
   Serial.println("Remobility started");
   Serial.print("IP: ");
@@ -1671,9 +1453,7 @@ void setup() {
   server.begin();
 }
 
-// ============================================================
-// MAIN LOOP — THUẬT TOÁN
-// ============================================================
+// main loop
 
 void loop() {
   serviceSystem();
